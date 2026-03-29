@@ -5,3 +5,8 @@ Small static site that walks through a toy RAG-style pipeline (ingest, chunk, em
 ## Stack
 
 HTML, CSS, JavaScript (ES modules), D3 v7, Three.js (loaded via import map from jsDelivr). No build step.
+
+## Links
+
+- [Live Site](https://ao-tian.github.io/RAG_Tutorial/)
+- [GitHub Repository](https://github.com/ao-tian/RAG_Tutorial)
