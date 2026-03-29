@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAG Lab — Build Intuition for Retrieve → Read → Answer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Comic+Neue:ital,wght@0,400;0,700;1,400&family=DM+Serif+Display:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+  <div class="viz-layer" id="vizLayer" aria-hidden="true">
+    <svg id="mainSvg" class="main-svg"></svg>
+    <div id="embedDotTooltip" class="embed-dot-tooltip embed-dot-tooltip--vec-only" hidden role="tooltip">
+      <pre class="embed-dot-tooltip-vec" id="embedDotTooltipVec"></pre>
+    </div>
+    <div id="ideaStageHud" class="idea-stage-hud" hidden>
+      <div class="idea-stage-panel">
+        <div class="idea-stage-bar">
+          <div class="idea-stage-tabs" id="ideaStageTabs" role="tablist" aria-label="Pipeline stages"></div>
+          <button type="button" class="idea-stage-restart" id="ideaPipelineRestart" aria-label="Restart pipeline tour">
+            Restart
+          </button>
+        </div>
+        <div class="idea-stage-workspace" id="ideaStageWorkspace">
+          <p class="idea-stage-hint" id="ideaStageHint">Click on above stage to learn.</p>
+          <div class="idea-stage-body" id="ideaStageBody" hidden>
+            <div class="idea-para-stack">
+              <p id="ideaPipelinePara" class="idea-pipeline-para"></p>
+              <div id="ideaParaOverlay" class="idea-para-overlay" aria-hidden="true"></div>
+              <p id="ideaGenLine" class="idea-gen-line" hidden></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scroll-root">
+    <section class="step hero-step" data-step="hero">
+      <div class="hero-title-block">
+        <h1 class="hero-main-title">
+          <span class="hero-title-line">Retrieval</span>
+          <span class="hero-title-line">Augmented</span>
+          <span class="hero-title-line">Generation</span>
+        </h1>
+        <p class="hero-author">By: Ao Tian</p>
+      </div>
+    </section>
+
+    <section class="step step--compact" data-step="problem-a">
+      <article class="narrative">
+        <h2>What is RAG?</h2>
+        <p><strong>Retrieval-Augmented Generation</strong> hooks a language model up to <em>your</em> text. Often shortened to <strong>RAG</strong>, it means: at question time you don’t rely on static weights alone—you <strong>retrieve</strong> passages from your own store, <strong>put them in the prompt</strong>, then let the model answer from that context.</p>
+        <p class="narrative-footnote"><strong>Simplifications in this tutorial:</strong> We use a single horizontal axis instead of real high‑dimensional vectors, deterministic “fake” embeddings for visuals, and a shallow pipeline mock-up (no real index backend or LLM calls)—so you can reason about the flow without juggling full-stack detail.</p>
+      </article>
+    </section>
+
+    <section class="step step--compact" data-step="problem-b">
+      <article class="narrative">
+        <h2>Why it matters</h2>
+        <p>Course facts and system behavior live in <strong>your</strong> notes and docs—they change every term or release, or stay private. RAG keeps answers tied to <strong>grounding</strong> you control. It’s search plus careful prompting—the usual pattern behind assistants that cite internal material.</p>
+      </article>
+    </section>
+
+    <section class="step" data-step="problem-c">
+      <article class="narrative">
+        <h2>Retrieve → read → answer</h2>
+        <p>The strip below animates one loop: question, retrieval, answer. On the right, the teal curve is a simplified blend of chunk positions; the <strong>gold dot rides on that curve</strong> and moves with each caption phase so “where we are” in the story matches “where we are” on the line.</p>
+        <div class="hero-stage" id="heroStage" hidden>
+          <div class="hero-stage-grid">
+            <div class="hero-panel hero-panel--in" id="heroPanelIn">
+              <div class="hero-panel-rail">
+                <span class="hero-led"></span>
+                <span class="hero-led hero-led--slow"></span>
+              </div>
+              <div class="hero-panel-head">
+                <span class="hero-panel-tag">Your question</span>
+              </div>
+              <p class="hero-panel-text">
+                <span id="heroQueryText"></span><span class="hero-caret" aria-hidden="true"></span>
+              </p>
+            </div>
+            <div class="hero-mid" id="heroMid">
+              <p class="hero-mid-caption" id="heroMidCaption"></p>
+            </div>
+            <div class="hero-panel hero-panel--out" id="heroPanelOut">
+              <div class="hero-panel-rail hero-panel-rail--out">
+                <span class="hero-led hero-led--out"></span>
+                <span class="hero-led hero-led--out hero-led--slow"></span>
+              </div>
+              <div class="hero-panel-head">
+                <span class="hero-panel-tag">Answer</span>
+              </div>
+              <p class="hero-panel-text hero-panel-text--out">
+                <span id="heroAnswerText"></span><span class="hero-caret hero-caret--out" aria-hidden="true"></span>
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="llm-inline" id="llmInline">
+          <span class="llm-label">Plain LLM (no course notes)</span>
+          <p class="llm-text" id="llmText"></p>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="idea">
+      <article class="narrative narrative--pipeline-intro">
+        <h2>From here: the pipeline</h2>
+        <p>So how do we get from messy files to grounded answers? The sections ahead walk through seven stages—each with its own knobs—using a <strong>single-axis “embedding line”</strong> chart in the background. It’s not a production stack; it’s a map of the moving parts so you can see what each knob is <em>for</em>.</p>
+
+        <div class="pipeline-wrap">
+          <p class="pipeline-wrap-label">End-to-end flow</p>
+          <div
+            class="pipeline-flow pipeline-flow--two-line"
+            role="img"
+            aria-label="Pipeline: Ingest, Chunk, Embed, Index, then Retrieve, Augment, Generate"
+          >
+            <div class="pipeline-line">
+              <span class="pipeline-chip pipeline-chip--ingest">Ingest</span>
+              <span class="pipeline-join" aria-hidden="true">→</span>
+              <span class="pipeline-chip pipeline-chip--chunk">Chunk</span>
+              <span class="pipeline-join" aria-hidden="true">→</span>
+              <span class="pipeline-chip pipeline-chip--embed">Embed</span>
+              <span class="pipeline-join" aria-hidden="true">→</span>
+              <span class="pipeline-chip pipeline-chip--index">Index</span>
+            </div>
+            <span class="pipeline-join pipeline-join--vert" aria-hidden="true">↓</span>
+            <div class="pipeline-line">
+              <span class="pipeline-chip pipeline-chip--retrieve">Retrieve</span>
+              <span class="pipeline-join" aria-hidden="true">→</span>
+              <span class="pipeline-chip pipeline-chip--augment">Augment</span>
+              <span class="pipeline-join" aria-hidden="true">→</span>
+              <span class="pipeline-chip pipeline-chip--generate">Generate</span>
+            </div>
+          </div>
+          <p class="pipeline-wrap-foot">Scroll on—each heading below matches one stage.</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="ingest">
+      <article class="narrative">
+        <h2>Ingest</h2>
+        <p><strong>Load raw documents</strong> from where your knowledge lives—PDFs, Markdown, HTML exports, API specs, support threads, wikis. Nothing is searchable until it is in the system.</p>
+        <p><strong>What each dot means here.</strong> Each button adds <strong>one source</strong> (one file or page) to your list. The graph then animates <strong>several dots for that source</strong>, scattered along the line: each dot is a <strong>visual stand-in for a passage</strong> drawn from that document—like many snippets arriving from the same file. It is <em>not</em> “one dot = one whole PDF,” and it is <em>not</em> the final chunk layout yet; it only suggests that new material is landing in your corpus.</p>
+        <p><strong>What’s a chunk?</strong> A <strong>chunk</strong> is a deliberate slice of text (by size, tokens, or structure) that you will <strong>embed and retrieve</strong> later. Ingestion only brings sources in and extracts text in real stacks; the <strong>Chunk</strong> step below shows how a passage is split into <strong>many chunks</strong> and why that matters for search.</p>
+        <div class="widget">
+          <p class="widget-label">Add sources — each adds multiple dots (illustrative passages from that file)</p>
+          <div class="ingest-buttons">
+            <button type="button" class="ingest-add" data-file="courses/os/kernel-notes.pdf" data-theme="kernel" title="Lecture / reader PDF">+ PDF</button>
+            <button type="button" class="ingest-add" data-file="labs/paging.md" data-theme="kernel" title="Lab write-up (Markdown)">+ Markdown</button>
+            <button type="button" class="ingest-add" data-file="site/syscalls.html" data-theme="proc" title="Exported HTML page">+ HTML</button>
+            <button type="button" class="ingest-add" data-file="api/io-async.json" data-theme="io" title="OpenAPI / JSON spec">+ API spec</button>
+            <button type="button" class="ingest-add" data-file="support/jira-thread-export.txt" data-theme="proc" title="Exported help-desk or issue thread (like a ticket)">+ Support export</button>
+            <button type="button" class="ingest-add" data-file="wiki/VirtualMemory" data-theme="kernel" title="Internal wiki page">+ Wiki</button>
+            <button type="button" class="ingest-clear" id="ingestClear">Clear</button>
+          </div>
+          <ul class="ingest-list" id="ingestList" aria-live="polite"></ul>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="chunk">
+      <article class="narrative">
+        <h2>Chunk</h2>
+        <p>Split text into <strong>pieces</strong> small enough to embed and match queries. <strong>Chunk size</strong> and <strong>overlap</strong> change what retrieval can “see” (tiny chunks = precise; huge chunks = noisy).</p>
+        <p><strong>Reading the background graph.</strong> <strong>Horizontal axis (0 → 1):</strong> each dot is a chunk placed at a <strong>single simplified coordinate</strong> along that line—think of it as a 1D stand-in for “where this chunk lives” before we show real high-dimensional vectors. <strong>Vertical axis:</strong> the teal curve’s height is <strong>relative density</strong> (normalized): it stacks small bumps from <em>every</em> chunk, so taller regions mean more chunk “mass” near those positions. It is not a second embedding dimension—only height along the curve for teaching.</p>
+        <p class="chunk-axis-why"><strong>Why mark the axis from 0 to 1?</strong> Real embeddings live in high‑dimensional space (hundreds or thousands of numbers per chunk). This page <strong>cannot</strong> draw that space, so each chunk is reduced to <strong>one</strong> made‑up coordinate and then <strong>squashed</strong> into the interval <strong>[0, 1]</strong>. That is a <strong>display choice</strong>: the line always fits on screen, left and right are comparable for every chunk, and “distance along the axis” is easy to eyeball. The endpoints are <strong>not</strong> special real‑world meanings (not “0% of the book” or “one token”)—they are just the ends of the teaching ruler we use so the story stays visual and consistent.</p>
+        <div class="widget">
+          <p class="widget-label">Drag the slider — the colored text below is the same passage, split into fake chunks</p>
+          <p class="chunk-sample" id="chunkSample">The kernel schedules threads on the CPU using a ready queue, priorities, and timer interrupts that preempt long-running tasks when time slices expire. A process owns a virtual address space with page tables, regions for text and heap, and file descriptors that behave predictably across fork and exec; copy-on-write keeps forks cheap until either parent or child mutates a shared page. Blocked I/O waits in device drivers until an interrupt, DMA completion, or timeout wakes the blocked thread, and the scheduler then revisits runnable tasks on every logical CPU. System-call entry validates arguments, switches privilege levels and kernel stacks, and copies data carefully between user and kernel buffers so untrusted memory cannot derail the path. Paging faults bring pages in on demand, the TLB caches translations, and shootdowns keep views coherent when mappings change on other cores. RAG is the retrieval half for your own notes: ingest raw files, split them into chunks sized for embedding models, turn each chunk into a vector, index those vectors for fast search, and at query time retrieve nearest neighbors before you ask the language model to read—so answers stay grounded in what you stored instead of free recall from weights alone.</p>
+          <label class="control control--tight">
+            <span>Target chunk size (characters)</span>
+            <input type="range" id="chunkSizeSlider" min="28" max="160" value="72">
+            <em class="value" id="chunkSizeVal">72</em>
+          </label>
+          <div class="chunk-preview" id="chunkPreview"></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="embed">
+      <article class="narrative">
+        <h2>Embed</h2>
+        <p>Turn each chunk into a <strong>vector</strong> (a list of numbers) so “semantically similar” becomes “close in space.” Real systems use neural encoders; here we show a <strong>small fake</strong> vector for illustration.</p>
+        <div class="widget">
+          <p class="widget-label">Pretend-embed the first line of the sample chunk</p>
+          <button type="button" class="btn-apply" id="embedBtn">Compute fake embedding</button>
+          <pre class="embed-out" id="embedOut" hidden></pre>
+        </div>
+        <div id="embedVectorExplain" class="embed-vector-explain" hidden>
+          <h3 class="embed-vector-explain__title">What “semantically similar” and “close in space” mean</h3>
+          <p>Each chunk is mapped to a vector <strong>v</strong> in <strong>ℝ<sup>d</sup></strong> (this page uses a fake vector with <em>d</em> = 8; real encoders often output hundreds or thousands of dimensions).</p>
+          <p><strong>Semantically similar</strong> text is meant to yield vectors whose <strong>coordinates line up</strong>: related passages pull the model toward nearby regions of ℝ<sup>d</sup>, so statistics of the dimensions move together in a way that reflects meaning rather than random noise.</p>
+          <p><strong>Close in space</strong> is made precise with geometry. Write <strong>u · v</strong> for the dot product and <strong>‖v‖ = √(v · v)</strong> for the Euclidean length. <strong>Cosine similarity</strong> is cos <em>θ</em> = (<strong>u · v</strong>) / (<strong>‖u‖ ‖v‖</strong>): it equals <strong>1</strong> when the vectors point in the same direction, <strong>0</strong> when they are orthogonal, and is negative when they point away from each other. <strong>Euclidean distance</strong> <strong>‖u − v‖</strong> is small when the two vectors sit near each other as points in ℝ<sup>d</sup>. Retrieval usually ranks chunks by one of these (cosine, L2, or a related score) against the question vector.</p>
+          <p class="embed-vector-explain__tip">
+            <strong>Tip:</strong> After you compute, the spotlight dots on the graph turn <strong>violet</strong> so they’re easy to spot. <strong>Hover any of those dots</strong> to see that chunk’s fake 8-D vector in a large overlay—numbers only there; this left column carries the explanations.
+          </p>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="index">
+      <article class="narrative">
+        <h2>Index</h2>
+        <p>
+          After <strong>embed</strong>, you have vectors—one per chunk. At query time you need <strong>nearest neighbors</strong> quickly. An <strong>index</strong> (in the database sense) is a data structure plus optional quantized copies of vectors so you find close items in <strong>sublinear</strong> time instead of comparing the question to <em>every</em> chunk (full scan).
+        </p>
+
+        <div class="index-deep-dive">
+          <h3 class="index-deep-dive__title">What “building the index” actually does</h3>
+          <p>
+            In vector RAG, the index usually stores <strong>embedding IDs</strong>, <strong>vectors</strong> (or compressed forms), and auxiliary graphs or clusters that support <strong>approximate nearest neighbor (ANN)</strong> search. A query vector is inserted into that structure; the algorithm returns a small set of candidate chunk IDs and scores. Quality trades off with speed and memory (more layers, more neighbors examined = better recall, higher cost).
+          </p>
+          <p>
+            <strong>Concrete patterns you’ll read about:</strong> <strong>HNSW</strong> (hierarchical small-world graph—greedy search along layers); <strong>IVF</strong> (partition space into cells, probe only a few cells); <strong>product quantization (PQ)</strong> (shrink vectors for RAM); hybrid setups that combine <strong>metadata filters</strong> (“only docs from course X”) with vector search.
+          </p>
+        </div>
+
+        <div class="index-graph-note">
+          <h3 class="index-graph-note__title">How the graph ties to the index</h3>
+          <p>Everything on the chart is still the <strong>same chunk corpus</strong> you’ve been watching—only the story changes:</p>
+          <ul class="index-graph-note__list">
+            <li>
+              <strong>Each dot</strong> is a chunk at its <strong>position on the teaching line</strong> (our 1D stand-in for “this chunk’s vector identity”). In production that lives in ℝ<sup>d</sup>; the index stores those vectors (or approximations) and knows how to jump to similar ones.
+            </li>
+            <li>
+              The <strong>teal curve</strong> is the same <strong>blended density</strong> as before—it shows where mass clusters along the line, not a separate index artifact.
+            </li>
+          </ul>
+        </div>
+
+        <div class="widget">
+          <p class="widget-label">Simulate an index build (status text + dots fly into the index on the chart)</p>
+          <button type="button" class="btn-apply" id="indexBtn">Build demo index</button>
+          <p class="index-status" id="indexStatus"></p>
+          <div class="index-bar" id="indexBar" aria-hidden="true"><span class="index-bar-fill" id="indexBarFill"></span></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="retrieve">
+      <article class="narrative">
+        <h2>Retrieve</h2>
+        <p><strong>Retrieve</strong> means: treat the question as a point, measure how far each chunk is from that point, and take the closest few to send onward. On this page everything lies on <strong>one horizontal line</strong>, so “closer” simply means <strong>less left–right gap</strong>. Real systems use many dimensions; the story is the same.</p>
+
+        <aside class="viz-legend viz-legend--narrative" id="vizLegend">
+          <p class="viz-legend-title">What each part of the chart means</p>
+          <ul class="viz-legend-list">
+            <li class="viz-legend-row viz-legend-row--stacked">
+              <span class="swatch swatch-corpus" aria-hidden="true"></span>
+              <div class="viz-legend-text">
+                <span class="viz-legend-name"><strong>Teal curve — corpus blend</strong></span>
+                <p class="viz-legend-desc">A smooth blend of <em>all</em> chunk positions. Where the hump is high, more chunks sit on that part of the line. It is a summary picture of your library on this axis, not a second spatial direction.</p>
+              </div>
+            </li>
+            <li class="viz-legend-row viz-legend-row--stacked">
+              <span class="swatch swatch-query" aria-hidden="true"></span>
+              <div class="viz-legend-text">
+                <span class="viz-legend-name"><strong>Orange curve — query “bell” (σ)</strong></span>
+                <p class="viz-legend-desc">A teaching sketch centered on your question: <strong>wide</strong> σ spreads the bump out, <strong>narrow</strong> σ pulls it in. It is drawn to show “around here on the line”—it does <strong>not</strong> by itself decide which chunks win; ranking uses distance along the line and the usual demo rules.</p>
+              </div>
+            </li>
+            <li class="viz-legend-row viz-legend-row--stacked">
+              <span class="swatch swatch-dot" aria-hidden="true"></span>
+              <div class="viz-legend-text">
+                <span class="viz-legend-name"><strong>Dots — chunks (highlighted = chosen)</strong></span>
+                <p class="viz-legend-desc">Each dot is one passage. <strong>Brighter / emphasized</strong> dots are the current picks—the closest matches this step is “retrieving.” The number of picks is <strong>k</strong> (how many you keep).</p>
+              </div>
+            </li>
+          </ul>
+        </aside>
+      </article>
+    </section>
+
+    <section class="step" data-step="augment">
+      <article class="narrative">
+        <h2>Augment prompt</h2>
+        <p>Prepend retrieved chunks to the instructions so the model is told to <strong>ground</strong> in what you retrieved: e.g. “Answer using only the following passages.”</p>
+        <p class="augment-detail">After <strong>retrieve</strong>, you assemble a <strong>single prompt</strong> the LLM will see: a <strong>system</strong> line (behavior contract), the <strong>user</strong> question, and one or more <strong>passage</strong> blocks filled from your index. Downstream <strong>generate</strong> conditions on this whole package—not on retrieval scores alone.</p>
+        <div class="widget">
+          <p class="widget-label">Strict vs loose <strong>system</strong> instruction — the example below uses fixed demo passages; only the system line swaps when you toggle.</p>
+          <label class="toggle-row">
+            <input type="checkbox" id="strictPrompt" checked>
+            <span><strong>Strict</strong> (on): stay inside passages; admit when they’re not enough · <strong>Loose</strong> (off): prefer passages; allow general knowledge as fallback</span>
+          </label>
+          <div class="prompt-preview" id="promptPreview" aria-live="polite"></div>
+        </div>
+      </article>
+    </section>
+
+    <section class="step" data-step="generate">
+      <article class="narrative">
+        <h2>Generate</h2>
+        <p>The <strong>generate</strong> step is where a <strong>language model</strong> (an LLM or similar) reads the <strong>augmented prompt</strong>—system rules, your question, and retrieved passages—and writes the answer token by token. Quality still depends on everything upstream: bad retrieval or weak instructions show up here first.</p>
+        <p class="generate-detail">In a real stack you’d call an inference API (or a local model): you send the same messages you previewed under <strong>Augment</strong>, then stream or read back the completion. This page does <strong>not</strong> call any model; it only sketches the pipeline so you can reason about RAG without API keys or latency.</p>
+        <div class="generate-stub-callout" role="region" aria-label="What stub means in this demo">
+          <h3 class="generate-stub-callout__title">What “stub” means here</h3>
+          <p class="generate-stub-callout__body">A <strong>stub</strong> is a tiny <strong>placeholder</strong> that stands in for a real model response. It is <strong>hard-coded</strong>: no weights, no sampling, no understanding—just a reminder of what you’d <em>expect</em> a grounded model to do when the passages match the question. Think of it as documentation in the shape of an answer, not an actual completion.</p>
+        </div>
+        <div class="widget">
+          <p class="widget-label">Fake “completion” for the tour — one canned line after you click</p>
+          <p class="generate-stub-widget-note">Use this to mark the <strong>end of the conceptual pipeline</strong> on this page. A production app would replace the line below with real <strong>generate</strong> output.</p>
+          <button type="button" class="btn-apply" id="genStubBtn">Show example stub response</button>
+          <div class="generate-stub-panel">
+            <span class="generate-stub-panel__kicker">Demo output <span class="generate-stub-panel__badge">not from a model</span></span>
+            <p class="gen-stub-out gen-stub-out--placeholder" id="genStubOut" aria-live="polite">Click the button to drop in a single stand-in sentence (stub).</p>
+          </div>
+        </div>
+        <p class="hint">This demo compresses embed + index into fixed fake positions on a <strong>single line</strong> so you can see distance = dissimilarity.</p>
+      </article>
+    </section>
+
+    <section class="step" data-step="toy">
+      <article class="narrative">
+        <h2>Playground: steer the demo</h2>
+        <p><strong>Corpus + eight controls:</strong> first pick an OS-concepts syllabus slice below, then experiment with the same ideas as in the rest of the tour: where the question sits on the line (<em>q</em>), how wide the orange neighborhood looks (σ), how many neighbors win (<em>k</em>), how many passages you pull from the corpus (Chunk slider), how smooth the teal blend along the line is, who may compete inside the gold band, how distance feeds into ranking, bell height for visibility only, and mapping your question text onto the axis.</p>
+        <p class="playground-mini-hint">The <strong>gold band</strong> on the chart marks the retrieval window: chunks <em>outside</em> it are dimmed; if too few remain, the demo falls back to the full subset. Moving any slider triggers a short <strong>pulse</strong> on the curve and bell so the graph reacts visibly.</p>
+
+        <label class="query-field">
+          <span>Question (we map text → a 1D position for this demo)</span>
+          <textarea id="queryInput" rows="2" placeholder="Type a question…">What is a system call?</textarea>
+        </label>
+        <div class="query-actions">
+          <button type="button" class="btn-apply" id="applyQuestion">Place question on axis</button>
+        </div>
+        <div class="preset-row">
+          <span class="preset-label">Try presets</span>
+          <button type="button" class="preset-btn" data-q="0.19" data-text="What is a system call?">Syscalls</button>
+          <button type="button" class="preset-btn" data-q="0.41" data-text="How does virtual memory work?">VM / paging</button>
+          <button type="button" class="preset-btn" data-q="0.73" data-text="How does retrieval augmented generation work?">RAG / vectors</button>
+        </div>
+
+        <div class="playground-panel">
+          <h3 class="playground-panel__title">Control panel</h3>
+          <div class="playground-grid">
+            <p class="playground-panel__help-lede">Each row is the control name and slider. <strong>Click the <span class="playground-help__mark">?</span></strong> to see what it does in plain English.</p>
+            <label class="control playground-control playground-control--corpus">
+              <span class="playground-control__head">
+                <span class="playground-control__label">⓪ Corpus dataset</span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-corpus-pick" aria-label="Explain corpus dataset">?</button>
+                </span>
+              </span>
+              <span id="play-tip-corpus-pick" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it is</span>
+                Four <strong>synthetic OS-concept corpora</strong>—different theme mixes and how they spread along the 0→1 teaching line.
+                <span class="playground-help__section-title">On screen</span>
+                The Chunk slider still controls <strong>how many</strong> passages from that pool appear in this session—the same chart idea as earlier steps, using your chosen slice.
+              </span>
+              <select id="corpusVariantSelect" class="corpus-variant-select" aria-label="Choose syllabus corpus"></select>
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">① Query <em>q</em> (where the question sits) <em class="value" id="qValue">0.500</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-q" aria-label="Explain query position">?</button>
+                </span>
+              </span>
+              <span id="play-tip-q" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                Moves where the <strong>question</strong> sits on the line—one simple “address,” not a real high‑dim vector.
+                <span class="playground-help__section-title">On screen</span>
+                Centers the orange bump; different chunks can become the highlighted picks.
+                <span class="playground-help__section-title">Real life</span>
+                Same idea as changing the query: new question → different nearest neighbors.
+              </span>
+              <input type="range" id="querySlider" min="0" max="1000" value="500">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">② σ (orange bell — how wide it spreads) <em class="value" id="bwValue">0.080</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-sigma" aria-label="Explain sigma / orange bell width">?</button>
+                </span>
+              </span>
+              <span id="play-tip-sigma" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                How <strong>wide</strong> the orange bump is drawn (fat hill vs skinny spike).
+                <span class="playground-help__section-title">Remember</span>
+                <strong>Who wins</strong> here comes from distance, gold band, and rank blend—not the orange shape. σ is mostly a visual “neighborhood” sketch.
+                <span class="playground-help__section-title">Real life</span>
+                Stands in for how “tight” similarity feels when you talk about nearby vectors.
+              </span>
+              <input type="range" id="bwSlider" min="5" max="120" value="80">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">③ <em>k</em> (how many passages you pack in)</span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-k" aria-label="Explain k neighbors">?</button>
+                </span>
+              </span>
+              <span id="play-tip-k" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                How many chunks count as <strong>winners</strong> (the bright dots).
+                <span class="playground-help__section-title">Tradeoff</span>
+                Low <strong>k</strong>: tight focus. High <strong>k</strong>: more evidence, more noise and tokens.
+                <span class="playground-help__section-title">Real life</span>
+                Same as “how many search hits go in the prompt?”
+              </span>
+              <input type="range" id="kSlider" min="1" max="12" value="4">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">④ Chunk size (how big each text slice is)</span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-chunk" aria-label="Explain chunk size">?</button>
+                </span>
+              </span>
+              <span id="play-tip-chunk" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                <strong>Characters</strong> per slice of the sample paragraph.
+                <span class="playground-help__section-title">On screen</span>
+                Smaller slices → more dots, bumpier teal. Larger → fewer dots, smoother curve.
+                <span class="playground-help__section-title">Real life</span>
+                Chunk size is a real product choice: tiny = precise, huge = diluted context.
+              </span>
+              <input type="range" id="playChunkSlider" min="28" max="160" value="72">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">⑤ Corpus spread (teal “mountain” smooth vs spiky) <em class="value" id="playCorpusBwVal">×1.00</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-corpus" aria-label="Explain corpus spread">?</button>
+                </span>
+              </span>
+              <span id="play-tip-corpus" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                How <strong>smooth</strong> vs <strong>spiky</strong> the teal “mountain” looks.
+                <span class="playground-help__section-title">Meaning</span>
+                Big‑picture of where chunks pile up—not editing your files.
+                <span class="playground-help__section-title">Real life</span>
+                Teaching analogy only; real stacks tune similar ideas under other names.
+              </span>
+              <input type="range" id="playCorpusBwSlider" min="45" max="165" value="100">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">⑥ Candidate band (gold zone — who’s allowed to compete) <em class="value" id="playWindowVal">0.06</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-band" aria-label="Explain candidate band">?</button>
+                </span>
+              </span>
+              <span id="play-tip-band" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                How far from the question a chunk can be and still <strong>compete</strong> (<strong>gold</strong> band on the chart).
+                <span class="playground-help__section-title">Fallback</span>
+                If almost nothing qualifies, the demo widens so it doesn’t stall.
+                <span class="playground-help__section-title">Real life</span>
+                Like a distance cutoff or “only these docs” filter so junk doesn’t eat a <em>k</em> slot.
+              </span>
+              <input type="range" id="playRetrievalWindowSlider" min="0" max="100" value="0">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">⑦ Rank blend (how “distance” is scored) <em class="value" id="playMetricVal">blend</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-rank" aria-label="Explain rank blend">?</button>
+                </span>
+              </span>
+              <span id="play-tip-rank" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__section-title">What it does</span>
+                Turns gap on the line into a <strong>score</strong>; can change which dots are highlighted.
+                <span class="playground-help__section-title">Watch</span>
+                Bright picks on the chart as you drag.
+                <span class="playground-help__section-title">Real life</span>
+                Toy stand‑in for re‑ranking / fancier scoring—not a standard labeled knob.
+              </span>
+              <input type="range" id="playMetricSlider" min="0" max="100" value="35">
+            </label>
+            <label class="control playground-control">
+              <span class="playground-control__head">
+                <span class="playground-control__label">⑧ Bell display height <em class="value" id="playBellGainVal">1.00×</em></span>
+                <span class="playground-help-wrap">
+                  <button type="button" class="playground-help__btn" aria-describedby="play-tip-bell" aria-label="Explain bell display height">?</button>
+                </span>
+              </span>
+              <span id="play-tip-bell" class="playground-help__tip" role="tooltip">
+                <span class="playground-help__callout">Demo only — does not change retrieval</span>
+                Stretches the <strong>orange curve vertically</strong> so it’s easier to see; <strong>no effect</strong> on which chunks win. Like resizing a chart for slides—not a real search parameter.
+              </span>
+              <input type="range" id="playBellGainSlider" min="28" max="122" value="100">
+            </label>
+          </div>
+        </div>
+
+        <div class="playground-insights" id="playgroundInsights">
+          <h3 class="playground-insights__title">What the retriever is surfacing</h3>
+
+          <div class="playground-insights__chart-wrap playground-insights__chart-wrap--lead">
+            <svg id="themeCompareSvg" class="playground-insights__svg playground-insights__svg--lead" role="img" aria-label="Theme share in visible sample versus top picks"></svg>
+          </div>
+
+          <p class="playground-insights__lede">
+            <strong>Bright dots</strong> and the <strong>passage cards</strong> in this panel are the same top‑<em>k</em> picks. The axis is a <strong>teaching position</strong> (not real vector space)—use this to see how corpus mix and settings change what gets highlighted, not to judge real retrieval quality.
+          </p>
+          <p class="playground-insights__bridge">
+            Everything here uses the <strong>same inputs</strong> as the control panel above: corpus, session size, <em>q</em>, gold band, <em>k</em>, and rank blend. It refreshes whenever you change those settings.
+          </p>
+
+          <div class="playground-insights__stack">
+            <section class="playground-insights__block playground-insights__block--theme" aria-labelledby="insights-theme-heading">
+              <h4 id="insights-theme-heading" class="playground-insights__sub">Theme mix: whole sample vs top picks</h4>
+              <p class="playground-insights__explain">
+                <strong>Why this view:</strong> retrieval does not just move dots—it can <strong>skew which themes</strong> appear in the context window. Gray bars show the share of Kernel / Processes / I/O in the <em>full visible subsample</em>; teal bars show the share among the <em>current top‑k</em>. When teal diverges from gray, your settings are favoring some topics over the mix on screen.
+              </p>
+              <p class="playground-insights__stats" id="retrievalStatsSummary"></p>
+            </section>
+            <section class="playground-insights__block playground-insights__block--passages" aria-labelledby="insights-passages-heading">
+              <h4 id="insights-passages-heading" class="playground-insights__sub">Current top passages</h4>
+              <p class="playground-insights__explain">
+                The <strong>top three ranks</strong> from the same ordering as the chart (the bright dots may still show more neighbors if <em>k</em> &gt; 3). Each row: rank, theme, document id, length, and a short excerpt.
+              </p>
+              <ul class="retrieval-passages-list" id="retrievalPassagesList" aria-label="Ranked retrieval results"></ul>
+            </section>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="step step--compact" data-step="final-notes">
+      <article class="narrative">
+        <h2>Final notes</h2>
+        <p><strong>Assumptions & limitations.</strong> One <strong>teaching line</strong> and demo coordinates—not real embeddings or production retrieval. Text is from a <strong>synthetic corpus</strong>; the chart uses a <strong>subsample</strong> with simple distance-based ranking. <strong>No</strong> live language model, vector database, or human relevance labels.</p>
+        <p class="narrative-footnote"><strong>Credits.</strong> Synthetic dataset (LLM-assisted generation). Main chart: D3 v7. Closing 3D panel: Three.js. Design inspiration: Matthew Conlen’s Kernel Density Estimation explainer (<em>explorable step-through on one evolving figure</em>).</p>
+      </article>
+    </section>
+
+    <section class="step step--compact" data-step="viz3d">
+      <article class="narrative">
+        <h2>Beyond the line</h2>
+        <p class="viz3d-lede">
+          The tour used a <strong>single axis</strong> so you could watch retrieval, gold bands, and top‑<em>k</em> without wading through formulas. Out in the wild, passages live as <strong>vectors in very high-dimensional space</strong>; “near the query” is still geometry—distance or angle—not magic, just impossible to draw in full on a slide.
+        </p>
+        <p class="viz3d-lede">
+          This cloud uses the <strong>same three theme colors</strong> as Kernel / Processes / I/O up above. <strong>Drag</strong> to orbit and <strong>scroll</strong> to zoom: you’re doing the same instinct you built on the main chart—finding neighborhoods—only now in a small 3D stand-in for the embedding spaces real RAG stacks search every day.
+        </p>
+        <ul class="viz3d-legend" aria-label="Point colors by theme">
+          <li><span class="viz3d-legend__swatch" style="background:rgb(89,198,250)"></span> Kernel</li>
+          <li><span class="viz3d-legend__swatch" style="background:rgb(184,140,250)"></span> Processes</li>
+          <li><span class="viz3d-legend__swatch" style="background:rgb(71,229,158)"></span> I/O</li>
+        </ul>
+        <div id="viz3dMount" class="viz3d-mount" role="img" aria-label="Themed 3D point cloud; drag to orbit, scroll to zoom"></div>
+      </article>
+    </section>
+  </div>
+
+  <!-- Lets Three.js examples (e.g. OrbitControls) resolve bare `import … from "three"`. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/demo3d.js"></script>
+</body>
+</html>
